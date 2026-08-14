@@ -68,6 +68,7 @@ ANALYZE_TEMPLATE = STYLE + """
 <form method="post" action="/verify">
   <input type="hidden" name="finding" value='{{ finding_json }}'>
   <input type="hidden" name="findings_before" value='{{ findings_before_json }}'>
+  <input type="hidden" name="iteration" value="1">
   <textarea name="patched_code" rows="20" placeholder="Paste the corrected code here"></textarea>
   <br><br>
   <button type="submit">Apply &amp; verify</button>
@@ -78,6 +79,8 @@ ANALYZE_TEMPLATE = STYLE + """
 VERIFY_TEMPLATE = STYLE + """
 <h1>Certificate</h1>
 <p><a href="/">&larr; start over</a></p>
+
+<p>Iteration: {{ iteration }}</p>
 
 <h2>Verdict: <span class="{{ 'pass' if approved else 'fail' }}">{{ 'APROBADO' if approved else 'RECHAZADO' }}</span></h2>
 
@@ -119,6 +122,21 @@ VERIFY_TEMPLATE = STYLE + """
 <pre>{{ verify_result.output }}</pre>
 {% else %}
 <p>Skipped — the patch did not compile, so no functional verification was run.</p>
+{% endif %}
+
+{% if not approved and next_finding %}
+<h2>Fix request (for: {{ next_finding.title }} — {{ next_finding.file }}:{{ next_finding.line }})</h2>
+<p>Copy this prompt to Forge (or your model of choice), then paste back the corrected file below.</p>
+<pre>{{ next_fix_request }}</pre>
+
+<form method="post" action="/verify">
+  <input type="hidden" name="finding" value='{{ next_finding_json }}'>
+  <input type="hidden" name="findings_before" value='{{ findings_after_json }}'>
+  <input type="hidden" name="iteration" value="{{ next_iteration }}">
+  <textarea name="patched_code" rows="20" placeholder="Paste the corrected code here"></textarea>
+  <br><br>
+  <button type="submit">Apply &amp; verify</button>
+</form>
 {% endif %}
 """
 
@@ -163,6 +181,7 @@ def do_verify():
     patched_code = request.form.get("patched_code", "")
     finding_raw = request.form.get("finding", "")
     findings_before_raw = request.form.get("findings_before", "[]")
+    iteration = int(request.form.get("iteration", "1"))
 
     finding = json.loads(finding_raw) if finding_raw else None
     findings_before = json.loads(findings_before_raw) if findings_before_raw else []
@@ -188,6 +207,12 @@ def do_verify():
         and verify_result.get("attack_blocked") is True
     )
 
+    next_finding = None
+    next_fix_request = None
+    if not approved and findings_after:
+        next_finding = findings_after[0]
+        next_fix_request = build_fix_request(next_finding)
+
     return render_template_string(
         VERIFY_TEMPLATE,
         fix_result=fix_result,
@@ -195,6 +220,12 @@ def do_verify():
         findings_after=findings_after,
         verify_result=verify_result,
         approved=approved,
+        iteration=iteration,
+        next_finding=next_finding,
+        next_fix_request=next_fix_request,
+        next_finding_json=json.dumps(next_finding) if next_finding else "",
+        findings_after_json=json.dumps(findings_after),
+        next_iteration=iteration + 1,
     )
 
 
