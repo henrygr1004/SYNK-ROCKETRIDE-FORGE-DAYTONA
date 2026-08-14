@@ -1,0 +1,12 @@
+[
+  {
+    "rule_id": "python/XSS",
+    "title": "Cross-site Scripting (XSS)",
+    "severity": "high",
+    "file": "app.py",
+    "line": 13,
+    "fingerprint": "62870c9f14a688d14a3c61bba217903acd7697bff1745132568cf68dccea4658",
+    "message": "Unsanitized input from an HTTP parameter flows into the return value of read_file, where it is used to render an HTML page returned to the user. This may result in a Cross-Site Scripting attack (XSS).",
+    "source": "snyk-code"
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "rule_id": "python/PT",
+    "title": "Path Traversal",
+    "severity": "high",
+    "file": "app.py",
+    "line": 11,
+    "fingerprint": "b911b63f47aa3655c1d09ce7f2fce4a46920cf197e5d22e48f52ce760a9f190f",
+    "message": "Unsanitized input from an HTTP parameter flows into open, where it is used as a path. This may result in a Path Traversal vulnerability and allow an attacker to read arbitrary files.",
+    "source": "snyk-code"
+  },
+  {
+    "rule_id": "python/XSS",
+    "title": "Cross-site Scripting (XSS)",
+    "severity": "high",
+    "file": "app.py",
+    "line": 12,
+    "fingerprint": "8b0a939ba34e2e7900c471658317b4b91d7cc071ff9e87451569eff0374c8fcb",
+    "message": "Unsanitized input from an HTTP parameter flows into the return value of read_file, where it is used to render an HTML page returned to the user. This may result in a Cross-Site Scripting attack (XSS).",
+    "source": "snyk-code"
+  }
+]

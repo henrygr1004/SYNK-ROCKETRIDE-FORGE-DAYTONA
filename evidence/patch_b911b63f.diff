@@ -1,0 +1,12 @@
+--- target/app.py
++++ target/app.py
+@@ -7,7 +7,8 @@
+ @app.route("/read")
+ def read_file():
+     filename = request.args.get("filename")
+-    path = os.path.join(DOCS_DIR, filename)
++    safe_name = os.path.basename(filename)
++    path = os.path.join(DOCS_DIR, safe_name)
+     with open(path) as f:
+         return f.read()
+ 

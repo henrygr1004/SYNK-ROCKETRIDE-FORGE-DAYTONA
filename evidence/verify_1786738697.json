@@ -1,0 +1,10 @@
+{
+  "started": false,
+  "responded": false,
+  "http_status": null,
+  "functional_ok": false,
+  "attack_blocked": false,
+  "tests_passed": null,
+  "error": "could not create /var/documents in the sandbox \u2014 environment setup failed, aborting verification before starting the server",
+  "output": "=== install ===\nDefaulting to user installation because normal site-packages is not writeable\nRequirement already satisfied: flask in /usr/local/lib/python3.14/site-packages (3.1.2)\nRequirement already satisfied: blinker>=1.9.0 in /usr/local/lib/python3.14/site-packages (from flask) (1.9.0)\nRequirement already satisfied: click>=8.1.3 in /usr/local/lib/python3.14/site-packages (from flask) (8.3.3)\nRequirement already satisfied: itsdangerous>=2.2.0 in /usr/local/lib/python3.14/site-packages (from flask) (2.2.0)\nRequirement already satisfied: jinja2>=3.1.2 in /usr/local/lib/python3.14/site-packages (from flask) (3.1.6)\nRequirement already satisfied: markupsafe>=2.1.1 in /usr/local/lib/python3.14/site-packages (from flask) (3.0.3)\nRequirement already satisfied: werkzeug>=3.1.0 in /usr/local/lib/python3.14/site-packages (from flask) (3.1.8)\n\n[notice] A new release of pip is available: 26.0.1 -> 26.2.1\n[notice] To update, run: pip install --upgrade pip\n\n\n=== setup ===\nSETUP_OK=0\nmkdir: cannot create directory \u2018/var/documents\u2019: Permission denied\n"
+}
