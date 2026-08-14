@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 from flask import Flask, render_template_string, request
@@ -14,6 +15,30 @@ from remediate import apply_fix, build_fix_request
 from verify import verify
 
 app = Flask(__name__)
+
+LOGO_SVG = """<svg class="logo" width="40" height="40" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M12 2 L20 5 V11 C20 16.5 16.5 20.5 12 22 C7.5 20.5 4 16.5 4 11 V5 Z" fill="#1a56db"/>
+  <path d="M8 12 L11 15 L16 9" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>"""
+
+STEPS = """
+<div class="steps">
+  <div class="step {{ 'current' if active_step == 1 else '' }}">
+    <div class="step-circle">1</div>
+    <div class="step-label">Scan</div>
+  </div>
+  <div class="step-line"></div>
+  <div class="step {{ 'current' if active_step == 2 else '' }}">
+    <div class="step-circle">2</div>
+    <div class="step-label">Remediate</div>
+  </div>
+  <div class="step-line"></div>
+  <div class="step {{ 'current' if active_step == 3 else '' }}">
+    <div class="step-circle">3</div>
+    <div class="step-label">Verify</div>
+  </div>
+</div>
+"""
 
 
 def _render_diff_html(diff_text):
@@ -71,9 +96,56 @@ STYLE = """
   .topbar a { color: var(--accent); text-decoration: none; font-weight: 600; }
   .topbar a:hover { text-decoration: underline; }
 
-  h1 { font-size: 2.25rem; margin: 0 0 0.25rem; letter-spacing: -0.01em; }
+  .brand { display: flex; align-items: center; gap: 0.75rem; }
+  .brand .logo { flex: none; }
+
+  .tagline { color: var(--muted); font-size: 1.05rem; margin: 0.4rem 0 0; }
+
+  h1 { font-size: 2.25rem; margin: 0; letter-spacing: -0.01em; }
   h2 { font-size: 1.35rem; margin: 2.25rem 0 0.75rem; }
   p { margin: 0.5rem 0; }
+
+  /* Step indicator */
+  .steps {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    margin: 2rem 0 2.25rem;
+  }
+  .step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: var(--muted);
+    width: 90px;
+  }
+  .step.current { color: var(--accent); font-weight: 800; }
+  .step-circle {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.95rem;
+    background: var(--panel);
+    color: var(--muted);
+    margin-bottom: 0.4rem;
+  }
+  .step.current .step-circle {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+  }
+  .step-label { font-size: 0.85rem; letter-spacing: 0.02em; }
+  .step-line {
+    width: 50px;
+    height: 2px;
+    background: var(--border);
+    margin-top: 16px;
+  }
 
   .panel {
     background: var(--panel);
@@ -117,6 +189,44 @@ STYLE = """
     margin-top: 1rem;
   }
   button:hover { background: var(--accent-dark); }
+
+  /* Platform activity panel */
+  .platform-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    margin: 0 0 2rem;
+  }
+  .platform-card {
+    flex: 1 1 190px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.1rem 1.15rem;
+  }
+  .platform-card-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.3rem;
+  }
+  .platform-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: none;
+  }
+  .platform-dot.active { background: var(--pass); }
+  .platform-name { font-weight: 800; font-size: 1rem; }
+  .platform-role {
+    color: var(--muted);
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 0.55rem;
+  }
+  .platform-detail { font-size: 0.87rem; color: #33363d; line-height: 1.45; }
 
   /* Verdict banner — dominates the certificate view */
   .verdict-banner {
@@ -226,13 +336,23 @@ STYLE = """
 
 INDEX_TEMPLATE = STYLE + """
 <div class="page">
-  <h1>AI Code Audit Portal</h1>
-  <p class="topbar">scan &rarr; remediate &rarr; verify</p>
-
+  <div class="brand">
+    """ + LOGO_SVG + """
+    <h1>AI Code Audit Portal</h1>
+  </div>
+  <p class="tagline">Submit AI-generated Python code. Get a verdict backed by real sandbox execution.</p>
+""" + STEPS + """
   <form method="post" action="/analyze" enctype="multipart/form-data">
     <fieldset>
       <legend>Paste code</legend>
-      <textarea name="code" rows="18" placeholder="Paste Python code here"></textarea>
+      <textarea name="code" rows="18" placeholder="from flask import Flask, request
+
+app = Flask(__name__)
+
+@app.route('/download')
+def download():
+    filename = request.args.get('filename')
+    return open(f'files/{filename}').read()"></textarea>
     </fieldset>
     <fieldset>
       <legend>...or upload a file</legend>
@@ -246,8 +366,11 @@ INDEX_TEMPLATE = STYLE + """
 ANALYZE_TEMPLATE = STYLE + """
 <div class="page">
   <p class="topbar"><a href="/">&larr; start over</a></p>
-  <h1>Scan results</h1>
-
+  <div class="brand">
+    """ + LOGO_SVG + """
+    <h1>Scan results</h1>
+  </div>
+""" + STEPS + """
   <h2>Findings ({{ findings|length }})</h2>
   {% if findings %}
     {% for f in findings %}
@@ -284,6 +407,24 @@ ANALYZE_TEMPLATE = STYLE + """
 VERIFY_TEMPLATE = STYLE + """
 <div class="page">
   <p class="topbar"><a href="/">&larr; start over</a> &middot; iteration {{ iteration }}</p>
+  <div class="brand">
+    """ + LOGO_SVG + """
+    <h1>Certificate</h1>
+  </div>
+""" + STEPS + """
+  <h2>Platform activity</h2>
+  <div class="platform-row">
+    {% for p in platforms %}
+    <div class="platform-card">
+      <div class="platform-card-head">
+        <span class="platform-dot {{ 'active' if p.active else '' }}"></span>
+        <span class="platform-name">{{ p.name }}</span>
+      </div>
+      <div class="platform-role">{{ p.role }}</div>
+      <div class="platform-detail">{{ p.detail }}</div>
+    </div>
+    {% endfor %}
+  </div>
 
   <div class="verdict-banner {{ 'pass' if approved else 'fail' }}">
     <div class="verdict-label">Verdict</div>
@@ -381,7 +522,7 @@ VERIFY_TEMPLATE = STYLE + """
 
 @app.route("/", methods=["GET"])
 def index():
-    return render_template_string(INDEX_TEMPLATE)
+    return render_template_string(INDEX_TEMPLATE, active_step=1)
 
 
 @app.route("/analyze", methods=["POST"])
@@ -411,6 +552,7 @@ def analyze():
         fix_request=fix_request,
         finding_json=json.dumps(finding) if finding else "",
         findings_before_json=json.dumps(findings),
+        active_step=1,
     )
 
 
@@ -429,11 +571,16 @@ def do_verify():
 
     fix_result = apply_fix(finding, patched_code)
 
+    scan_start = time.time()
     findings_after = scan()
+    scan_duration = time.time() - scan_start
 
     verify_result = None
+    verify_duration = None
     if fix_result["applied"]:
+        verify_start = time.time()
         verify_result = verify(patched_code)
+        verify_duration = time.time() - verify_start
 
     high_after = [f for f in findings_after if f.get("severity") == "high"]
 
@@ -451,6 +598,41 @@ def do_verify():
         next_finding = findings_after[0]
         next_fix_request = build_fix_request(next_finding)
 
+    platforms = [
+        {
+            "name": "Snyk Code",
+            "role": "Detection",
+            "active": True,
+            "detail": (
+                f"{len(findings_before)} finding(s) before this patch, "
+                f"{len(findings_after)} remaining after — re-scan took {scan_duration:.2f}s"
+            ),
+        },
+        {
+            "name": "Daytona",
+            "role": "Sandbox verification",
+            "active": verify_result is not None,
+            "detail": (
+                f"isolated sandbox created and torn down, 2 HTTP requests fired "
+                f"(benign + attack) — {verify_duration:.2f}s total"
+                if verify_result is not None
+                else "not run this session — the patch did not compile, so no sandbox was created"
+            ),
+        },
+        {
+            "name": "Forge",
+            "role": "Development",
+            "active": False,
+            "detail": "This portal's intent, PRD, and architecture were designed in Forge. Static — no session metrics.",
+        },
+        {
+            "name": "RocketRide",
+            "role": "Remediation engine",
+            "active": False,
+            "detail": "Configured but not active this session — SDK and credentials ready.",
+        },
+    ]
+
     return render_template_string(
         VERIFY_TEMPLATE,
         fix_result=fix_result,
@@ -465,6 +647,8 @@ def do_verify():
         next_finding_json=json.dumps(next_finding) if next_finding else "",
         findings_after_json=json.dumps(findings_after),
         next_iteration=iteration + 1,
+        active_step=3,
+        platforms=platforms,
     )
 
 
