@@ -1,0 +1,67 @@
+{
+  "project_id": "942085d2-abd8-4ad4-967a-6d43616031f2",
+  "components": [
+    {
+      "id": "webhook_1",
+      "provider": "webhook",
+      "name": "Webhook",
+      "config": {
+        "hideForm": true,
+        "mode": "Source",
+        "parameters": {},
+        "type": "webhook",
+        "name": "Webhook"
+      },
+      "ui": {
+        "position": {
+          "x": 680,
+          "y": 500
+        },
+        "measured": {
+          "width": 150,
+          "height": 140
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "preprocessor_llm_1",
+      "provider": "preprocessor_llm",
+      "name": "LLM",
+      "config": {
+        "profile": "default",
+        "default": {
+          "numberOfTokens": 384
+        },
+        "name": "LLM"
+      },
+      "ui": {
+        "position": {
+          "x": 870,
+          "y": 500
+        },
+        "measured": {
+          "width": 150,
+          "height": 91
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      },
+      "input": [
+        {
+          "lane": "text",
+          "from": "webhook_1"
+        }
+      ]
+    }
+  ],
+  "version": 1,
+  "docRevision": 4,
+  "isLocked": false,
+  "snapToGrid": true,
+  "snapGridSize": [
+    10,
+    10
+  ]
+}
