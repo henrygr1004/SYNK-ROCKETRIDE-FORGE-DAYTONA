@@ -22,7 +22,6 @@ def read_file():
 
 if __name__ == "__main__":
     app.run()
-
 ```
 
 Fix only this vulnerability. Preserve all existing behavior, function names, variable names, and code structure that isn't required to change to fix the flagged issue. Do not refactor, do not rename anything, do not add improvements, comments, or error handling beyond what's needed for the fix. Do not add or remove imports unless strictly necessary for the fix.
