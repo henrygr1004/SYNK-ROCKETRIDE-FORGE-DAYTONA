@@ -1,8 +1,11 @@
 """Minimal Flask portal wrapping the audit pipeline: scan -> build fix request -> apply fix -> verify."""
 
 import json
+import shutil
 import sys
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, render_template_string, request
@@ -13,8 +16,34 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from scan import scan
 from remediate import apply_fix, build_fix_request
 from verify import verify
+from ledger import append_entry, compute_stats, read_entries
 
 app = Flask(__name__)
+
+SUBMISSIONS_DIR = Path("submissions")
+SUBMISSION_MAX_AGE_SECONDS = 3600
+
+
+def _cleanup_old_submissions(max_age_seconds: int = SUBMISSION_MAX_AGE_SECONDS) -> None:
+    if not SUBMISSIONS_DIR.exists():
+        return
+    now = time.time()
+    for entry in SUBMISSIONS_DIR.iterdir():
+        if not entry.is_dir():
+            continue
+        try:
+            age = now - entry.stat().st_mtime
+        except OSError:
+            continue
+        if age > max_age_seconds:
+            shutil.rmtree(entry, ignore_errors=True)
+
+
+def _submission_dirs(submission_id: str) -> tuple[str, str]:
+    submission_dir = SUBMISSIONS_DIR / submission_id
+    target_dir = str(submission_dir) + "/"
+    evidence_dir = str(submission_dir / "evidence") + "/"
+    return target_dir, evidence_dir
 
 LOGO_SVG = """<svg class="logo" width="40" height="40" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <path d="M12 2 L20 5 V11 C20 16.5 16.5 20.5 12 22 C7.5 20.5 4 16.5 4 11 V5 Z" fill="#1a56db"/>
@@ -228,6 +257,49 @@ STYLE = """
   }
   .platform-detail { font-size: 0.87rem; color: #33363d; line-height: 1.45; }
 
+  /* Ledger stats */
+  .stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    margin: 0 0 2rem;
+  }
+  .stat-card {
+    flex: 1 1 170px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem 1.1rem;
+    text-align: center;
+  }
+  .stat-card .stat-value { font-size: 2.1rem; font-weight: 800; color: var(--accent); line-height: 1; margin-bottom: 0.35rem; }
+  .stat-card .stat-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .stat-card.wide { flex-basis: 100%; text-align: left; }
+  .stat-card.wide .stat-value { text-align: left; }
+
+  .rule-list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+  .rule-list li { display: flex; justify-content: space-between; padding: 0.35rem 0; border-bottom: 1px solid var(--border); font-size: 0.92rem; }
+  .rule-list li:last-child { border-bottom: none; }
+  .rule-count { font-weight: 800; color: var(--accent); }
+
+  .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border); }
+  .ledger-table { width: 100%; border-collapse: collapse; background: var(--panel); }
+  .ledger-table th, .ledger-table td { padding: 0.75rem 0.9rem; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.9rem; white-space: nowrap; }
+  .ledger-table th {
+    background: #f4f4f2;
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  .ledger-table tr:last-child td { border-bottom: none; }
+  .ledger-verdict { font-weight: 800; }
+  .ledger-verdict.pass { color: var(--pass); }
+  .ledger-verdict.fail { color: var(--fail); }
+  .ledger-check { font-weight: 800; font-size: 1.1rem; }
+  .ledger-check.ok { color: var(--pass); }
+  .ledger-check.fail { color: var(--fail); }
+
   /* Verdict banner — dominates the certificate view */
   .verdict-banner {
     text-align: center;
@@ -336,6 +408,7 @@ STYLE = """
 
 INDEX_TEMPLATE = STYLE + """
 <div class="page">
+  <p class="topbar"><a href="/ledger">audit ledger &rarr;</a></p>
   <div class="brand">
     """ + LOGO_SVG + """
     <h1>AI Code Audit Portal</h1>
@@ -365,7 +438,7 @@ def download():
 
 ANALYZE_TEMPLATE = STYLE + """
 <div class="page">
-  <p class="topbar"><a href="/">&larr; start over</a></p>
+  <p class="topbar"><a href="/">&larr; start over</a> &middot; <a href="/ledger">audit ledger</a></p>
   <div class="brand">
     """ + LOGO_SVG + """
     <h1>Scan results</h1>
@@ -394,6 +467,7 @@ ANALYZE_TEMPLATE = STYLE + """
       <input type="hidden" name="finding" value='{{ finding_json }}'>
       <input type="hidden" name="findings_before" value='{{ findings_before_json }}'>
       <input type="hidden" name="iteration" value="1">
+      <input type="hidden" name="submission_id" value="{{ submission_id }}">
       <fieldset>
         <legend>Corrected code</legend>
         <textarea name="patched_code" rows="18" placeholder="Paste the corrected code here"></textarea>
@@ -406,7 +480,7 @@ ANALYZE_TEMPLATE = STYLE + """
 
 VERIFY_TEMPLATE = STYLE + """
 <div class="page">
-  <p class="topbar"><a href="/">&larr; start over</a> &middot; iteration {{ iteration }}</p>
+  <p class="topbar"><a href="/">&larr; start over</a> &middot; iteration {{ iteration }} &middot; <a href="/ledger">audit ledger</a></p>
   <div class="brand">
     """ + LOGO_SVG + """
     <h1>Certificate</h1>
@@ -509,6 +583,7 @@ VERIFY_TEMPLATE = STYLE + """
       <input type="hidden" name="finding" value='{{ next_finding_json }}'>
       <input type="hidden" name="findings_before" value='{{ findings_after_json }}'>
       <input type="hidden" name="iteration" value="{{ next_iteration }}">
+      <input type="hidden" name="submission_id" value="{{ submission_id }}">
       <fieldset>
         <legend>Corrected code</legend>
         <textarea name="patched_code" rows="18" placeholder="Paste the corrected code here"></textarea>
@@ -519,31 +594,130 @@ VERIFY_TEMPLATE = STYLE + """
 </div>
 """
 
+LEDGER_TEMPLATE = STYLE + """
+<div class="page">
+  <p class="topbar"><a href="/">&larr; start over</a></p>
+  <div class="brand">
+    """ + LOGO_SVG + """
+    <h1>Audit Ledger</h1>
+  </div>
+  <p class="tagline">Aggregate history of every verification this portal has run.</p>
+
+  {% if stats.total == 0 %}
+    <p class="empty-note">No verifications recorded yet — run a patch through the certificate view to start the ledger.</p>
+  {% else %}
+    <div class="stat-row">
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.total }}</div>
+        <div class="stat-label">Total verifications</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ (stats.approval_rate * 100)|round(1) }}%</div>
+        <div class="stat-label">Approval rate</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.avg_iterations_to_approve|round(1) if stats.avg_iterations_to_approve is not none else '—' }}</div>
+        <div class="stat-label">Avg. iterations to approve</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.avg_scan_duration|round(2) if stats.avg_scan_duration is not none else '—' }}s</div>
+        <div class="stat-label">Avg. scan time</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.avg_verify_duration|round(2) if stats.avg_verify_duration is not none else '—' }}s</div>
+        <div class="stat-label">Avg. verify time</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.security_passed_functional_failed }}</div>
+        <div class="stat-label">Security passed, functionality failed</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">{{ stats.attack_still_passing }}</div>
+        <div class="stat-label">Attack still passing after patch</div>
+      </div>
+      <div class="stat-card wide">
+        <div class="stat-label">Most frequent vulnerability rules</div>
+        {% if stats.top_rules %}
+        <ul class="rule-list">
+          {% for rule_id, count in stats.top_rules %}
+          <li><span>{{ rule_id }}</span><span class="rule-count">{{ count }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="empty-note">none</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <h2>History</h2>
+    <div class="table-wrap">
+      <table class="ledger-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Verdict</th>
+            <th>Findings before</th>
+            <th>Findings after</th>
+            <th>Functional</th>
+            <th>Attack blocked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in entries %}
+          <tr>
+            <td>{{ e.timestamp }}</td>
+            <td><span class="ledger-verdict {{ 'pass' if e.approved else 'fail' }}">{{ 'APPROVED' if e.approved else 'REJECTED' }}</span></td>
+            <td>{{ e.findings_before|length }}</td>
+            <td>{{ e.findings_after|length }}</td>
+            <td><span class="ledger-check {{ 'ok' if e.functional_ok else 'fail' }}">{{ '✓' if e.functional_ok else '✗' }}</span></td>
+            <td><span class="ledger-check {{ 'ok' if e.attack_blocked else 'fail' }}">{{ '✓' if e.attack_blocked else '✗' }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>
+"""
+
 
 @app.route("/", methods=["GET"])
 def index():
     return render_template_string(INDEX_TEMPLATE, active_step=1)
 
 
+@app.route("/ledger", methods=["GET"])
+def ledger_view():
+    stats = compute_stats()
+    entries = sorted(read_entries(), key=lambda e: e.get("timestamp", ""), reverse=True)
+    return render_template_string(LEDGER_TEMPLATE, stats=stats, entries=entries)
+
+
 @app.route("/analyze", methods=["POST"])
 def analyze():
+    _cleanup_old_submissions()
+
+    submission_id = uuid.uuid4().hex[:8]
+    submission_dir = SUBMISSIONS_DIR / submission_id
+    submission_dir.mkdir(parents=True, exist_ok=True)
+    target_dir, evidence_dir = _submission_dirs(submission_id)
+
     uploaded = request.files.get("file")
     if uploaded and uploaded.filename:
         code = uploaded.read().decode("utf-8")
     else:
         code = request.form.get("code", "")
 
-    target_path = Path("target/app.py")
-    target_path.parent.mkdir(exist_ok=True)
+    target_path = submission_dir / "app.py"
     target_path.write_text(code)
 
-    findings = scan()
+    findings = scan(target_dir=target_dir)
 
     finding = None
     fix_request = None
     if findings:
         finding = findings[0]
-        fix_request = build_fix_request(finding)
+        fix_request = build_fix_request(finding, target_dir=target_dir, evidence_dir=evidence_dir)
 
     return render_template_string(
         ANALYZE_TEMPLATE,
@@ -552,6 +726,7 @@ def analyze():
         fix_request=fix_request,
         finding_json=json.dumps(finding) if finding else "",
         findings_before_json=json.dumps(findings),
+        submission_id=submission_id,
         active_step=1,
     )
 
@@ -562,24 +737,30 @@ def do_verify():
     finding_raw = request.form.get("finding", "")
     findings_before_raw = request.form.get("findings_before", "[]")
     iteration = int(request.form.get("iteration", "1"))
+    submission_id = request.form.get("submission_id", "")
 
     finding = json.loads(finding_raw) if finding_raw else None
     findings_before = json.loads(findings_before_raw) if findings_before_raw else []
 
-    if finding is None:
+    if finding is None or not submission_id:
         return "No finding to apply — analyze code first.", 400
 
-    fix_result = apply_fix(finding, patched_code)
+    submission_dir = SUBMISSIONS_DIR / submission_id
+    if not submission_dir.is_dir():
+        return "Unknown or expired submission — analyze code first.", 400
+    target_dir, evidence_dir = _submission_dirs(submission_id)
+
+    fix_result = apply_fix(finding, patched_code, target_dir=target_dir, evidence_dir=evidence_dir)
 
     scan_start = time.time()
-    findings_after = scan()
+    findings_after = scan(target_dir=target_dir)
     scan_duration = time.time() - scan_start
 
     verify_result = None
     verify_duration = None
     if fix_result["applied"]:
         verify_start = time.time()
-        verify_result = verify(patched_code)
+        verify_result = verify(patched_code, evidence_dir=evidence_dir)
         verify_duration = time.time() - verify_start
 
     high_after = [f for f in findings_after if f.get("severity") == "high"]
@@ -596,7 +777,7 @@ def do_verify():
     next_fix_request = None
     if not approved and findings_after:
         next_finding = findings_after[0]
-        next_fix_request = build_fix_request(next_finding)
+        next_fix_request = build_fix_request(next_finding, target_dir=target_dir, evidence_dir=evidence_dir)
 
     platforms = [
         {
@@ -633,6 +814,24 @@ def do_verify():
         },
     ]
 
+    append_entry({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "submission_id": submission_id,
+        "iteration": iteration,
+        "approved": approved,
+        "findings_before": [
+            {"rule_id": f.get("rule_id"), "severity": f.get("severity")} for f in findings_before
+        ],
+        "findings_after": [
+            {"rule_id": f.get("rule_id"), "severity": f.get("severity")} for f in findings_after
+        ],
+        "patch_applied": fix_result["applied"],
+        "functional_ok": verify_result.get("functional_ok") if verify_result else None,
+        "attack_blocked": verify_result.get("attack_blocked") if verify_result else None,
+        "scan_duration": scan_duration,
+        "verify_duration": verify_duration,
+    })
+
     return render_template_string(
         VERIFY_TEMPLATE,
         fix_result=fix_result,
@@ -649,6 +848,7 @@ def do_verify():
         next_iteration=iteration + 1,
         active_step=3,
         platforms=platforms,
+        submission_id=submission_id,
     )
 
 

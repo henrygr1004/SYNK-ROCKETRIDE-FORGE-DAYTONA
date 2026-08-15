@@ -25,7 +25,7 @@ Fix only this vulnerability. Preserve all existing behavior, function names, var
 Return the complete corrected file content only. No explanation, no markdown code fences, no diff — just the raw Python source that will replace the file verbatim."""
 
 
-def build_fix_request(finding: dict, target_dir: str = "target/") -> str:
+def build_fix_request(finding: dict, target_dir: str = "target/", evidence_dir: str = "evidence/") -> str:
     path = Path(target_dir) / finding["file"]
     original = path.read_text()
 
@@ -37,15 +37,19 @@ def build_fix_request(finding: dict, target_dir: str = "target/") -> str:
         code=original,
     )
 
-    EVIDENCE_DIR.mkdir(exist_ok=True)
+    evidence_path = Path(evidence_dir)
+    evidence_path.mkdir(parents=True, exist_ok=True)
     short_fp = finding["fingerprint"][:8]
-    (EVIDENCE_DIR / f"fix_request_{short_fp}.md").write_text(prompt)
+    (evidence_path / f"fix_request_{short_fp}.md").write_text(prompt)
 
     return prompt
 
 
-def apply_fix(finding: dict, patched_code: str, target_dir: str = "target/") -> dict:
+def apply_fix(
+    finding: dict, patched_code: str, target_dir: str = "target/", evidence_dir: str = "evidence/"
+) -> dict:
     path = Path(target_dir) / finding["file"]
+    evidence_path = Path(evidence_dir)
 
     try:
         ast.parse(patched_code)
@@ -58,9 +62,9 @@ def apply_fix(finding: dict, patched_code: str, target_dir: str = "target/") -> 
             "reason": f"patched code did not compile: {e}",
         }
 
-    EVIDENCE_DIR.mkdir(exist_ok=True)
+    evidence_path.mkdir(parents=True, exist_ok=True)
 
-    original_copy = EVIDENCE_DIR / f"original_{path.name}"
+    original_copy = evidence_path / f"original_{path.name}"
     if original_copy.exists():
         baseline = original_copy.read_text()
     else:
@@ -75,7 +79,7 @@ def apply_fix(finding: dict, patched_code: str, target_dir: str = "target/") -> 
     ))
 
     short_fp = finding["fingerprint"][:8]
-    (EVIDENCE_DIR / f"patch_{short_fp}.diff").write_text(diff_text)
+    (evidence_path / f"patch_{short_fp}.diff").write_text(diff_text)
 
     path.write_text(patched_code)
 
@@ -88,9 +92,11 @@ def apply_fix(finding: dict, patched_code: str, target_dir: str = "target/") -> 
     }
 
 
-def apply_fix_from_file(finding: dict, patched_path: str, target_dir: str = "target/") -> dict:
+def apply_fix_from_file(
+    finding: dict, patched_path: str, target_dir: str = "target/", evidence_dir: str = "evidence/"
+) -> dict:
     patched_code = Path(patched_path).read_text()
-    return apply_fix(finding, patched_code, target_dir=target_dir)
+    return apply_fix(finding, patched_code, target_dir=target_dir, evidence_dir=evidence_dir)
 
 
 if __name__ == "__main__":

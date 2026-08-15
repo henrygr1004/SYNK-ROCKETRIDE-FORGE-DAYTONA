@@ -95,6 +95,7 @@ def verify(
     docs_dir: str = DOCS_DIR,
     benign_probe_path: str = f"/read?filename={PROBE_FILENAME}",
     attack_probe_path: str = "/read?filename=../../../../etc/passwd",
+    evidence_dir: str = "evidence/",
 ) -> dict:
     api_key = os.environ.get("DAYTONA_API_KEY")
     if not api_key:
@@ -209,9 +210,10 @@ def verify(
         "output": "\n\n".join(output_sections),
     }
 
-    EVIDENCE_DIR.mkdir(exist_ok=True)
+    evidence_path = Path(evidence_dir)
+    evidence_path.mkdir(parents=True, exist_ok=True)
     ts = int(time.time())
-    (EVIDENCE_DIR / f"verify_{ts}.json").write_text(json.dumps(result, indent=2))
+    (evidence_path / f"verify_{ts}.json").write_text(json.dumps(result, indent=2))
 
     return result
 
